@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Shopping List</title>
+</head>
+
+<body>
+    <input type="text" placeholder="Enter Your Purchased Item Name :" id="itemInput">
+    <button id="addBut">Add</button>
+    <ul id="list"></ul>
+
+    <script>
+        const addBut = document.getElementById('addBut');
+        const itemInput = document.getElementById('itemInput');
+        const list = document.getElementById('list');
+
+        addBut.addEventListener('click', () => {
+            const itemText = itemInput.value.trim();
+
+            if (itemText === "") {
+                alert("Please enter item name");
+                return; 
+            }
+
+            const li = document.createElement('li');
+            li.textContent = itemText;
+            list.appendChild(li);
+
+            itemInput.value = "";
+        });
+    </script>
+</body>
+
+</html>

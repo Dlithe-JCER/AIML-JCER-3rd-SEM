@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Car Dodging Game</title>
+    <style>
+        :root {
+            --bg: #111;
+            --road: #2b2b2b;
+            --lane: #666;
+            --line: #ddd;
+            --ui: #fff;
+            --danger: #e53935;
+        }
+
+        html,
+        body {
+            height: 100%;
+            margin: 0;
+            background: radial-gradient(ellipse at center, #0b0b0b 0%, #050505 100%);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+            color: var(--ui);
+        }
+
+        .game-wrap {
+            text-align: center;
+        }
+
+        canvas {
+            background: linear-gradient(#3a3a3a, #252525);
+            border-radius: 8px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+            display: block;
+            margin: 0 auto;
+        }
+
+        .hud {
+            margin-top: 10px;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .score {
+            font-weight: 700;
+            font-size: 18px;
+            color: var(--ui);
+            background: rgba(255, 255, 255, 0.05);
+            padding: 6px 10px;
+            border-radius: 6px;
+        }
+
+        .controls {
+            display: flex;
+            gap: 8px;
+        }
+
+        .btn {
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            padding: 6px 10px;
+            border-radius: 6px;
+            cursor: pointer;
+            color: var(--ui);
+            user-select: none;
+        }
+
+        .overlay {
+            position: absolute;
+            left: 50%;
+            transform: translateX(-50%);
+            top: 30%;
+            width: 320px;
+            padding: 18px;
+            background: linear-gradient(180deg, rgba(0, 0, 0, 0.8), rgba(0, 0, 0, 0.6));
+            border-radius: 10px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7);
+            color: var(--ui);
+            text-align: center;
+        }
+
+        .overlay h2 {
+            margin: 0 0 8px;
+            font-size: 20px;
+        }
+
+        .overlay p {
+            margin: 0 0 12px;
+            font-size: 14px;
+            color: #ddd;
+        }
+
+        /* simple touch area for phones */
+        .touch-controls {
+            margin-top: 10px;
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+            touch-action: none;
+        }
+
+        .touch-btn {
+            width: 64px;
+            height: 64px;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            font-weight: 700;
+            font-size: 18px;
+            color: var(--ui);
+            user-select: none;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="game-wrap">
+        <div style="position:relative; display:inline-block;">
+            <canvas id="game" width="360" height="600"></canvas>
+            <!-- Game Over overlay (hidden initially) -->
+            <div id="overlay" class="overlay" style="display:none;">
+                <h2 id="overlayTitle">Game Over</h2>
+                <p id="overlayText">You crashed! Score: 0</p>
+                <div style="display:flex;gap:8px;justify-content:center;">
+                    <button id="restartBtn" class="btn">Restart</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="hud">
+            <div class="score">Score: <span id="score">0</span></div>
+            <div class="controls">
+                <button id="leftBtn" class="btn">◀</button>
+                <button id="rightBtn" class="btn">▶</button>
+            </div>
+        </div>
+
+        <div class="touch-controls" aria-hidden="true">
+            <div id="touchLeft" class="touch-btn">◀</div>
+            <div id="touchRight" class="touch-btn">▶</div>
+        </div>
+    </div>
+
+    <script>
+        /*
+          Car Dodging Game
+          - Canvas sized 360x600 (feel free to change)
+          - Player car at bottom, moves left/right across 3 lanes
+          - Obstacles spawn from top and move downwards
+          - Difficulty increases over time (spawn rate & speed)
+        */
+
+        (function () {
+            const canvas = document.getElementById('game');
+            const ctx = canvas.getContext('2d');
+
+            // UI
+            const scoreEl = document.getElementById('score');
+            const overlay = document.getElementById('overlay');
+            const overlayText = document.getElementById('overlayText');
+            const restartBtn = document.getElementById('restartBtn');
+
+            // Touch / UI Buttons
+            const leftBtn = document.getElementById('leftBtn');
+            const rightBtn = document.getElementById('rightBtn');
+            const touchLeft = document.getElementById('touchLeft');
+            const touchRight = document.getElementById('touchRight');
+
+            const W = canvas.width;
+            const H = canvas.height;
+
+            // Road layout (3 lanes)
+            const lanes = 3;
+            const roadPadding = 30;
+            const roadWidth = W - roadPadding * 2;
+            const laneWidth = roadWidth / lanes;
+            const laneCenters = Array.from({ length: lanes }, (_, i) => roadPadding + laneWidth * i + laneWidth / 2);
+
+            // Player car
+            const car = {
+                lane: 1, // 0..lanes-1, start center
+                width: 36,
+                height: 64,
+                y: H - 90,
+                speed: 1, // lane move (instant jump)
+                color: "#1e88e5"
+            };
+
+            // Obstacles
+            let obstacles = [];
+            let spawnTimer = 0;
+            let spawnInterval = 1000; // milliseconds
+            let lastSpawn = 0;
+            let lastTime = performance.now();
+
+            // Road scrolling
+            let roadOffset = 0;
+            const roadScrollSpeedBase = 2;
+
+            // Game state
+            let score = 0;
+            let running = true;
+            let gameOver = false;
+            let difficultyTime = 0; // increases over time to speed up the game
+
+            // Start settings
+            resetGame();
+
+            // Input handling (keyboard)
+            window.addEventListener('keydown', (e) => {
+                if (!running) return;
+                if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") moveLeft();
+                if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") moveRight();
+            });
+
+            // Buttons
+            leftBtn.addEventListener('click', moveLeft);
+            rightBtn.addEventListener('click', moveRight);
+
+            // Touch controls (pointer events for better mobile compatibility)
+            touchLeft.addEventListener('pointerdown', () => moveLeft());
+            touchRight.addEventListener('pointerdown', () => moveRight());
+
+            // Restart
+            restartBtn.addEventListener('click', () => {
+                overlay.style.display = 'none';
+                resetGame();
+            });
+
+            // Helpers
+            function laneToX(lane) {
+                // center the car on lane center, subtract half car width
+                return laneCenters[lane] - car.width / 2;
+            }
+
+            function resetGame() {
+                obstacles = [];
+                spawnInterval = 1000;
+                lastSpawn = performance.now();
+                lastTime = performance.now();
+                roadOffset = 0;
+                score = 0;
+                difficultyTime = 0;
+                running = true;
+                gameOver = false;
+                car.lane = 1; // middle
+                scoreEl.textContent = score;
+                requestAnimationFrame(gameLoop);
+            }
+
+            function moveLeft() {
+                if (car.lane > 0) car.lane--;
+            }
+
+            function moveRight() {
+                if (car.lane < lanes - 1) car.lane++;
+            }
+
+            function spawnObstacle() {
+                // Random lane
+                const lane = Math.floor(Math.random() * lanes);
+                // Vary width/height slightly for variety
+                const width = laneWidth * 0.7;
+                const height = 40 + Math.random() * 30;
+                obstacles.push({
+                    lane,
+                    x: laneToX(lane) + (laneWidth - width) / 2,
+                    y: -height - 10,
+                    width,
+                    height,
+                    speed: roadScrollSpeedBase + difficultyTime * 0.006 + Math.random() * 1.2,
+                    color: "#ff7043" // obstacle color
+                });
+            }
+
+            function update(dt) {
+                if (!running) return;
+
+                // Increase difficulty slowly
+                difficultyTime += dt;
+                // gradually shorten spawn interval to increase challenge
+                spawnInterval = Math.max(350, 1000 - difficultyTime * 0.06);
+
+                // spawn
+                if (performance.now() - lastSpawn > spawnInterval) {
+                    spawnObstacle();
+                    lastSpawn = performance.now();
+                }
+
+                // update obstacles
+                obstacles.forEach(o => {
+                    o.y += o.speed * dt * 0.06; // scale with dt for consistent speed
+                });
+
+                // remove passed obstacles and increase score
+                for (let i = obstacles.length - 1; i >= 0; i--) {
+                    if (obstacles[i].y > H + 100) {
+                        obstacles.splice(i, 1);
+                        score += 1;
+                        scoreEl.textContent = score;
+                    }
+                }
+
+                // update road offset (infinite scroll)
+                roadOffset += (roadScrollSpeedBase + difficultyTime * 0.003) * dt * 0.06;
+                roadOffset %= (laneWidth * 0.5);
+
+                // collision detection
+                const px = laneToX(car.lane);
+                const py = car.y;
+                const pw = car.width;
+                const ph = car.height;
+
+                for (let o of obstacles) {
+                    if (rectIntersect(px, py, pw, ph, o.x, o.y, o.width, o.height)) {
+                        endGame();
+                        break;
+                    }
+                }
+            }
+
+            function rectIntersect(x1, y1, w1, h1, x2, y2, w2, h2) {
+                return !(x2 > x1 + w1 || x2 + w2 < x1 || y2 > y1 + h1 || y2 + h2 < y1);
+            }
+
+            function drawRoad() {
+                // road background
+                ctx.fillStyle = '#333';
+                ctx.fillRect(roadPadding, 0, roadWidth, H);
+
+                // lane separators (dashed)
+                ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+                ctx.lineWidth = 2;
+                for (let i = 1; i < lanes; i++) {
+                    const x = roadPadding + laneWidth * i;
+                    // dashed center line
+                    ctx.setLineDash([18, 18]);
+                    ctx.beginPath();
+                    ctx.moveTo(x, 0);
+                    ctx.lineTo(x, H);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                }
+
+                // moving lines to simulate motion (middle stripes)
+                ctx.fillStyle = 'rgba(255,255,255,0.12)';
+                const stripeW = 6;
+                const stripeH = 24;
+                for (let li = 0; li < lanes; li++) {
+                    const centerX = laneCenters[li];
+                    // draw vertical stripes down the lane center
+                    for (let y = -stripeH * 2 + (roadOffset % (stripeH * 2)); y < H; y += stripeH * 2) {
+                        ctx.fillRect(centerX - stripeW / 2, y, stripeW, stripeH);
+                    }
+                }
+            }
+
+            function drawPlayer() {
+                const x = laneToX(car.lane);
+                const y = car.y;
+                const w = car.width;
+                const h = car.height;
+
+                // car shadow
+                ctx.save();
+                ctx.fillStyle = 'rgba(0,0,0,0.45)';
+                ctx.beginPath();
+                ctx.ellipse(x + w / 2, y + h - 6, w / 2, 8, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+
+                // main body
+                roundRect(ctx, x, y, w, h, 6, true, false, car.color);
+
+                // windscreen
+                ctx.fillStyle = 'rgba(255,255,255,0.15)';
+                ctx.fillRect(x + w * 0.15, y + h * 0.12, w * 0.7, h * 0.25);
+
+                // wheels
+                ctx.fillStyle = '#222';
+                const wheelW = 8;
+                const wheelH = 12;
+                ctx.fillRect(x + 4, y + h - 10, wheelW, wheelH);
+                ctx.fillRect(x + w - 12, y + h - 10, wheelW, wheelH);
+            }
+
+            function drawObstacles() {
+                for (let o of obstacles) {
+                    roundRect(ctx, o.x, o.y, o.width, o.height, 6, true, false, o.color);
+                }
+            }
+
+            function gameLoop(ts) {
+                const dt = ts - lastTime;
+                lastTime = ts;
+
+                update(dt);
+                render();
+
+                if (!gameOver) requestAnimationFrame(gameLoop);
+            }
+
+            function render() {
+                ctx.clearRect(0, 0, W, H);
+
+                // background gradient
+                // draw road and lane lines
+                drawRoad();
+
+                // obstacles
+                drawObstacles();
+
+                // player
+                drawPlayer();
+
+                // top UI small hint (optional)
+                ctx.fillStyle = 'rgba(255,255,255,0.06)';
+                ctx.font = '12px system-ui';
+                ctx.textAlign = 'left';
+                ctx.fillText('Avoid the obstacles', 8, 16);
+            }
+
+            function endGame() {
+                gameOver = true;
+                running = false;
+                overlayText.textContent = `You crashed! Score: ${score}`;
+                overlay.style.display = 'block';
+            }
+
+            // small util: rounded rectangle
+            function roundRect(ctx, x, y, w, h, r, fill, stroke, color) {
+                if (typeof r === 'number') r = { tl: r, tr: r, br: r, bl: r };
+                ctx.beginPath();
+                ctx.moveTo(x + r.tl, y);
+                ctx.lineTo(x + w - r.tr, y);
+                ctx.quadraticCurveTo(x + w, y, x + w, y + r.tr);
+                ctx.lineTo(x + w, y + h - r.br);
+                ctx.quadraticCurveTo(x + w, y + h, x + w - r.br, y + h);
+                ctx.lineTo(x + r.bl, y + h);
+                ctx.quadraticCurveTo(x, y + h, x, y + h - r.bl);
+                ctx.lineTo(x, y + r.tl);
+                ctx.quadraticCurveTo(x, y, x + r.tl, y);
+                ctx.closePath();
+                if (fill) {
+                    ctx.fillStyle = color || '#fff';
+                    ctx.fill();
+                }
+                if (stroke) {
+                    ctx.stroke();
+                }
+            }
+
+            // Pause detection when tab hidden to avoid runaway difficulty
+            document.addEventListener('visibilitychange', () => {
+                if (document.hidden) {
+                    running = false;
+                } else if (!gameOver) {
+                    lastTime = performance.now();
+                    running = true;
+                    requestAnimationFrame(gameLoop);
+                }
+            });
+
+        })();
+    </script>
+</body>
+
+</html>
